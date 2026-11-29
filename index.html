@@ -128,11 +128,18 @@ tr.to-listen td{background:#2a2416!important;border-bottom-color:#5c481c}
 <input id="col-filter" placeholder="Cerca artista o album (Ce l'ho già?)..." oninput="renderCollection()" style="flex:1;min-width:180px">
 <div style="display:flex;gap:8px;flex-wrap:wrap">
 <select id="col-format" onchange="renderCollection()"><option value="">Tutti (Vinili + CD)</option><option value="Vinile">Solo Vinili</option><option value="CD">Solo CD</option></select>
-<select id="col-sort" onchange="renderCollection()"><option value="date">Ultimi aggiunti</option><option value="artist">Artista (A → Z)</option><option value="year">Anno</option></select>
+<select id="col-sort" onchange="renderCollection(true)">
+  <option value="date">Ultimi aggiunti</option>
+  <option value="artist_asc">Artista (A → Z)</option>
+  <option value="artist_desc">Artista (Z → A)</option>
+  <option value="random">🔀 Ordine casuale</option>
+</select>
+<button class="btn btn-sec" onclick="pickRandomDisk()">🎲 Scegli a caso</button>
 <button class="btn btn-sec" onclick="loadCollection()">🔄 Aggiorna</button>
 <button class="btn btn-ok" onclick="addManualCollection()">+ Aggiungi</button>
 </div>
 </div>
+<div id="col-random-pick" style="display:none;background:rgba(56,189,248,.12);border:1px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:12px"></div>
 <div id="col-stats" style="font-size:.85rem;color:var(--muted);margin-bottom:10px"></div>
 <div id="collection-list"></div>
 </div></div>  
@@ -617,28 +624,69 @@ let collection = [];
     } catch (e) {}
   }
 
-function renderCollection() {
-  const q = (document.getElementById("col-filter").value || "").toLowerCase();
-  const fmt = document.getElementById("col-format").value;
-  const srt = document.getElementById("col-sort").value;
-  const vinili = collection.filter(d => d.format === "Vinile").length;
-  const cd = collection.filter(d => d.format === "CD").length;
-  document.getElementById("col-stats").textContent = `Totale: ${collection.length} dischi (${vinili} Vinili • ${cd} CD)`;
+  let shuffledIds = [];
 
-  let list = collection.filter(d => {
-    const matchText = (d.artist + " " + d.title + " " + (d.year || "")).toLowerCase().includes(q);
-    const matchFmt = !fmt || d.format === fmt;
-    return matchText && matchFmt;
-  });
-  if (srt === "artist") list.sort((a, b) => a.artist.localeCompare(b.artist));
-  else if (srt === "year") list.sort((a, b) => (b.year || "").localeCompare(a.year || ""));
+  function getFilteredCollection(reshuffle) {
+    const q = (document.getElementById("col-filter").value || "").toLowerCase();
+    const fmt = document.getElementById("col-format").value;
+    const srt = document.getElementById("col-sort").value;
 
-  const box = document.getElementById("collection-list");
-  if (!list.length) {
-    box.innerHTML = "<p style='color:var(--muted)'>Nessun disco trovato. Mandane una foto al bot su Telegram per aggiungerlo!</p>";
-    return;
+    let list = collection.filter(d => {
+      const matchText = (d.artist + " " + d.title + " " + (d.year || "")).toLowerCase().includes(q);
+      const matchFmt = !fmt || d.format === fmt;
+      return matchText && matchFmt;
+    });
+
+    if (srt === "artist_asc") {
+      list.sort((a, b) => a.artist.localeCompare(b.artist));
+    } else if (srt === "artist_desc") {
+      list.sort((a, b) => b.artist.localeCompare(a.artist));
+    } else if (srt === "random") {
+      if (reshuffle || shuffledIds.length !== list.length) {
+        shuffledIds = [...list].sort(() => Math.random() - 0.5).map(d => String(d.id));
+      }
+      const posMap = new Map(shuffledIds.map((id, idx) => [id, idx]));
+      list.sort((a, b) => (posMap.get(String(a.id)) ?? 999999) - (posMap.get(String(b.id)) ?? 999999));
+    }
+    return list;
   }
-      box.innerHTML = list.map(d => `
+
+  function pickRandomDisk() {
+    const list = getFilteredCollection(false);
+    const box = document.getElementById("col-random-pick");
+    if (!list.length) {
+      box.style.display = "none";
+      return;
+    }
+    const pick = list[Math.floor(Math.random() * list.length)];
+    box.style.display = "flex";
+    box.style.justifyContent = "space-between";
+    box.style.alignItems = "center";
+    box.style.gap = "10px";
+    box.innerHTML = `
+      <div>
+        <div style="font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);font-weight:700">🎲 Consiglio d'ascolto</div>
+        <div style="font-size:1.05rem;margin-top:2px">${pick.format === "Vinile" ? "⚫" : "💿"} <b>${pick.artist}</b> — ${pick.title} ${pick.year ? `<span style="color:var(--muted)">(${pick.year})</span>` : ""}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0">
+        <button class="btn btn-sec" onclick="pickRandomDisk()" title="Pesca un altro">🎲 Altro</button>
+        <button class="btn btn-del" onclick="document.getElementById('col-random-pick').style.display='none'" title="Chiudi">✕</button>
+      </div>
+    `;
+  }
+
+  function renderCollection(reshuffle) {
+    const vinili = collection.filter(d => d.format === "Vinile").length;
+    const cd = collection.filter(d => d.format === "CD").length;
+    document.getElementById("col-stats").textContent = `Totale: ${collection.length} dischi (${vinili} Vinili • ${cd} CD)`;
+
+    const list = getFilteredCollection(!!reshuffle);
+    const box = document.getElementById("collection-list");
+    if (!list.length) {
+      box.innerHTML = "<p style='color:var(--muted)'>Nessun disco trovato. Mandane una foto al bot su Telegram per aggiungerlo!</p>";
+      return;
+    }
+    box.innerHTML = list.map(d => `
       <div class="archive-item">
         <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0">
           <span style="font-size:1.3rem">${d.format === "Vinile" ? "⚫" : "💿"}</span>
